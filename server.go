@@ -1,74 +1,57 @@
 package main
 
 import (
- "bufio"
  "fmt"
- "net"
+ "io"
+ "net/http"
  "sync"
 )
 
-// Глобальные переменные для управления клиентами
-var (
- clients   = make(map[net.Conn]bool)
- broadcast = make(chan string)
- mutex     = &sync.Mutex{}
-)
-
-func main() {
- // 1. Сервер принимает соединения от клиента [cite: 5]
- listener, err := net.Listen("tcp", "127.0.0.1:8080")
- if err != nil {
-  fmt.Println("Ошибка запуска:", err)
-  return
- }
- defer listener.Close()
-
- // 2. Вывод сообщений через канал с ёмкостью 10 
- logChan := make(chan string, 10)
- go func() {
-  for msg := range logChan {
-   fmt.Println(msg)
-  }
- }()
-
- // 3. Горутина для рассылки сообщений всем клиентам 
- go func() {
-  for msg := range broadcast {
-   logChan <- msg // Вывод на экран сервера [cite: 5]
-   mutex.Lock()
-   for client := range clients {
-    fmt.Fprintln(client, msg)
-   }
-   mutex.Unlock()
-  }
- }()
-
- logChan <- "Сервер запущен. Ожидание подключений..."
-
- for {
-  conn, err := listener.Accept()
-  if err != nil {
-   continue
-  }
-
-  mutex.Lock()
-  clients[conn] = true
-  mutex.Unlock()
-
-  // 4. Каждое подключение обрабатывается отдельной горутиной 
-  go handleClient(conn)
- }
+// Структура для хранения данных сервера
+type ChatServer struct {
+ sync.Mutex
+ messages []string
+ logChan  chan string // Канал для вывода сообщений на экран сервера
 }
 
-func handleClient(conn net.Conn) {
- defer conn.Close()
- scanner := bufio.NewScanner(conn)
- for scanner.Scan() {
-  // Полученные сообщения пересылаются всем 
-  broadcast <- scanner.Text()
+func main() {
+ // Инициализация сервера
+ chat := &ChatServer{
+  messages: make([]string, 0),
+  logChan:  make(chan string, 10), // Емкость 10 по заданию
  }
 
- mutex.Lock()
- delete(clients, conn)
- mutex.Unlock()
+ // Горутина №1: Вывод сообщений на экран (получает текст через канал)
+ go func() {
+  for msg := range chat.logChan {
+   fmt.Printf("[SERVER LOG]: %s\n", msg)
+  }
+ }()
+
+ // Обработчик HTTP запросов
+ http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+  // Каждое подключение (запрос) в net/http уже обрабатывается в отдельной горутине автоматически
+  if r.Method == http.MethodPost {
+   body, _ := io.ReadAll(r.Body)
+   msg := string(body)
+
+   chat.Lock()
+   chat.messages = append(chat.messages, msg)
+   chat.Unlock()
+
+   // Отправляем сообщение в канал для вывода на экран
+   chat.logChan <- msg
+   fmt.Fprint(w, "OK")
+  } else if r.Method == http.MethodGet {
+   // Возвращаем все сообщения клиенту
+   chat.Lock()
+   for _, m := range chat.messages {
+    fmt.Fprintln(w, m)
+   }
+   chat.Unlock()
+  }
+ })
+
+ fmt.Println("Сервер запущен на :8080...")
+ http.ListenAndServe(":8080", nil)
 }
