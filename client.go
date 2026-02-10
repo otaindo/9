@@ -2,51 +2,46 @@ package main
 
 import (
  "bufio"
+ "bytes"
  "fmt"
- "net"
+ "io"
+ "net/http"
  "os"
+ "time"
 )
 
 func main() {
- // Подключение к серверу [cite: 9]
- conn, err := net.Dial("tcp", "127.0.0.1:8080")
- if err != nil {
-  fmt.Println("Ошибка подключения:", err)
-  return
- }
- defer conn.Close()
-
- // Канал для вывода сообщений на экран (ёмкость 5) [cite: 10]
+ // Канал для вывода сообщений на экран клиента (емкость 5 по заданию)
  displayChan := make(chan string, 5)
 
- // Горутина для вывода текста из канала на экран [cite: 10]
+ // Горутина для вывода на экран
  go func() {
   for msg := range displayChan {
-   fmt.Println(msg)
+   fmt.Print(msg)
   }
  }()
 
- // Горутина для получения сообщений от сервера [cite: 9]
+ // Горутина для получения обновлений от сервера
  go func() {
-  scanner := bufio.NewScanner(conn)
-  for scanner.Scan() {
-   displayChan <- scanner.Text()
+  for {
+   resp, err := http.Get("http://localhost:8080/")
+   if err == nil {
+    body, _ := io.ReadAll(resp.Body)
+    if len(body) > 0 {
+     displayChan <- string(body)
+    }
+    resp.Body.Close()
+   }
+   time.Sleep(3 * time.Second) // Проверка обновлений каждые 3 сек
   }
  }()
 
- // Ввод имени пользователя
- fmt.Print("Введите ваше имя: ")
- nameScanner := bufio.NewScanner(os.Stdin)
- nameScanner.Scan()
- username := nameScanner.Text()
-
- // Основной цикл для ввода сообщений [cite: 9]
- fmt.Printf("Привет, %s! Можно писать сообщения...\n", username)
+ // Чтение ввода пользователя
  scanner := bufio.NewScanner(os.Stdin)
+ fmt.Println("Введите сообщение:")
  for scanner.Scan() {
-  msg := scanner.Text()
-  if msg != "" {
-   fmt.Fprintf(conn, "[%s]: %s\n", username, msg)
-  }
+  text := scanner.Text()
+  // Отправка на сервер
+  http.Post("http://localhost:8080/", "text/plain", bytes.NewBufferString(text))
  }
 }
